@@ -9,7 +9,7 @@ Original packed projection weights are frozen on both training and rollout.
 import types
 from pathlib import Path
 
-from safetensors import safe_open
+from rl_engine.integrations.common.original_checkpoint import OriginalCheckpoint
 
 from rl_engine.backends.rocm.gemm.checkpoint_fp8 import (
     CheckpointFP8Linear,
@@ -22,9 +22,6 @@ def bind_original_q_projection(attention, checkpoint, layer):
 
     if get_tensor_model_parallel_world_size() != 1:
         raise ValueError("original Q projection binding requires TP=1")
-    paths = list(Path(checkpoint).glob("*.safetensors"))
-    if len(paths) != 1:
-        raise ValueError("original Q importer requires one four-layer checkpoint file")
     owners = [(attention, f"layers.{layer}.attn.wq_b")]
     if attention.indexer is not None:
         owners.append((attention.indexer, f"layers.{layer}.attn.indexer.wq_b"))
@@ -32,7 +29,7 @@ def bind_original_q_projection(attention, checkpoint, layer):
         if getattr(owner.wq_b, "bias", None) is not None:
             raise ValueError("original Q projection must be bias free")
         device = owner.wq_b.weight.device
-        with safe_open(str(paths[0]), framework="pt", device="cpu") as source:
+        with OriginalCheckpoint(checkpoint) as source:
             weight = source.get_tensor(prefix + ".weight").to(device)
             scales = source.get_tensor(prefix + ".scale").to(device)
         owner._rlk_original_q = CheckpointFP8Linear(weight, scales)

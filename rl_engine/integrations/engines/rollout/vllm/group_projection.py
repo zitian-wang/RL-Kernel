@@ -4,6 +4,8 @@
 import types
 from pathlib import Path
 
+from rl_engine.integrations.common.original_checkpoint import OriginalCheckpoint
+
 # N tile of the fixed actor CK kernel (shared_down_fp8.KERNEL: 256x16x64x256 = block/M/N/K).
 _CK_N_TILE = 64
 _CK_K_TILE = 256
@@ -22,10 +24,9 @@ def wo_b_row_partition(hidden, columns, tp, rank):
     return start, start + rows, start // 128, (start + rows) // 128
 
 
-def bind_original_input_projection(attention, checkpoint_file, layer):
+def bind_original_input_projection(attention, checkpoint, layer):
     """Pin replicated fused wq_a|wkv to the actor's two CheckpointFP8Linear GEMMs."""
     import torch
-    from safetensors import safe_open
 
     from rl_engine.backends.rocm.gemm.checkpoint_fp8 import CheckpointFP8Linear
 
@@ -37,7 +38,7 @@ def bind_original_input_projection(attention, checkpoint_file, layer):
         )
     device = fused.device
     projections = []
-    with safe_open(str(checkpoint_file), framework="pt", device="cpu") as source:
+    with OriginalCheckpoint(checkpoint) as source:
         for key in ("wq_a", "wkv"):
             prefix = f"layers.{layer}.attn.{key}"
             projections.append(
@@ -74,7 +75,6 @@ def bind_original_input_projection(attention, checkpoint_file, layer):
 
 
 def bind_original_group_projection(attention, checkpoint, layer, observer=None):
-    from safetensors import safe_open
     from vllm.distributed import (
         get_tensor_model_parallel_rank,
         get_tensor_model_parallel_world_size,
@@ -95,12 +95,9 @@ def bind_original_group_projection(attention, checkpoint, layer, observer=None):
         raise ValueError("original gfx942 wo_b binding requires a bias-free projection")
     if attention._wo_a_fp8_weight is not None:
         raise ValueError("gfx942 wo_a binding expects inverse RoPE already settled in forward_mqa")
-    paths = list(Path(checkpoint).glob("*.safetensors"))
-    if len(paths) != 1:
-        raise ValueError("original wo_a importer requires one extracted checkpoint file")
-    bind_original_input_projection(attention, paths[0], layer)
+    bind_original_input_projection(attention, checkpoint, layer)
     device = attention.wo_a.weight.device
-    with safe_open(str(paths[0]), framework="pt", device="cpu") as source:
+    with OriginalCheckpoint(checkpoint) as source:
         prefix = f"layers.{layer}.attn.wo_a"
         weight_source = source.get_slice(prefix + ".weight")
         scale_source = source.get_slice(prefix + ".scale")
