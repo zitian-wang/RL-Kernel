@@ -23,6 +23,17 @@ def test_ep4_covers_every_original_expert_once_and_records_dense_dp4():
             p.verify_native(reversed(p.expert_ids), etp=1, dense_dp=4, expert_dp=1)
 
 
+def test_ep8_covers_every_original_expert_once_with_32_per_rank():
+    parts = [OriginalExpertPartition(256, 8, r) for r in range(8)]
+    assert [e for p in parts for e in p.expert_ids] == list(range(256))
+    assert {len(p.expert_ids) for p in parts} == {32}
+    for p in parts:
+        p.verify_native(p.expert_ids, etp=1, dense_dp=8, expert_dp=1)
+    for bad in (2, 16):
+        with pytest.raises(ValueError, match="EP1/EP4/EP8"):
+            OriginalExpertPartition(256, bad, 0)
+
+
 def test_loader_reads_only_local_original_experts_and_preserves_packed_bytes():
     seen = []
 

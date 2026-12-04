@@ -6,6 +6,7 @@ parameters (head, norms, mHC, router, compressors) retain their source dtype.
 This initial eager importer is intentionally separate from Bridge's BF16 import.
 """
 
+import json
 from pathlib import Path
 
 import torch
@@ -94,6 +95,46 @@ class NativePackedExperts(torch.nn.Module):
         pass
 
 
+class ShardedSafetensors:
+    """Original checkpoint split into shards, addressed through its HF index.
+
+    The index's ``weight_map`` is the complete tensor list; a tensor is read
+    only from the shard the index names. Shards open lazily, once each.
+    """
+
+    def __init__(self, directory, weight_map):
+        self._directory = Path(directory)
+        self._weight_map = dict(weight_map)
+        self._open = {}
+
+    def keys(self):
+        return self._weight_map.keys()
+
+    def get_tensor(self, key):
+        name = self._weight_map[key]
+        if name not in self._open:
+            self._open[name] = safe_open(str(self._directory / name), framework="pt")
+        return self._open[name].get_tensor(key)
+
+
+def open_original_checkpoint(directory):
+    """One ``*.safetensors`` file, or shards listed by ``model.safetensors.index.json``."""
+    directory = Path(directory)
+    index = directory / "model.safetensors.index.json"
+    if index.exists():
+        weight_map = json.loads(index.read_text())["weight_map"]
+        missing = sorted({n for n in weight_map.values() if not (directory / n).exists()})
+        if missing:
+            raise ValueError(f"checkpoint index names missing shards: {missing}")
+        return ShardedSafetensors(directory, weight_map)
+    files = list(directory.glob("*.safetensors"))
+    if len(files) != 1:
+        raise ValueError(
+            "original checkpoint requires one safetensors file or model.safetensors.index.json"
+        )
+    return safe_open(str(files[0]), framework="pt")
+
+
 def load_native_checkpoint(model, directory):
     cfg = model.config
     from .native_pipeline import local_checkpoint_keys
@@ -103,12 +144,7 @@ def load_native_checkpoint(model, directory):
         from transformers import AutoConfig
 
         hf_config = AutoConfig.from_pretrained(directory)
-    files = list(Path(directory).glob("*.safetensors"))
-    if len(files) != 1:
-        raise ValueError(
-            "initial packed importer requires a single original-layer safetensors file"
-        )
-    source = safe_open(str(files[0]), framework="pt")
+    source = open_original_checkpoint(directory)
     keys = set(source.keys())
     ep_size = cfg.expert_model_parallel_size
     partition = None

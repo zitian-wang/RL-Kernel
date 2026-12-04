@@ -253,7 +253,6 @@ def test_ep4_layout_guard_accepts_only_pp2_dp4_tp_etp_cp1():
     assert validate_native_parallel_layout(_ep_cfg(expert_model_parallel_size=1), 8) == 1
     for bad in (
         dict(expert_model_parallel_size=2),
-        dict(expert_model_parallel_size=8),
         dict(pipeline_model_parallel_size=1),
         dict(tensor_model_parallel_size=2),
         dict(context_parallel_size=2),
@@ -265,6 +264,22 @@ def test_ep4_layout_guard_accepts_only_pp2_dp4_tp_etp_cp1():
     for world in (16, 4, 6):
         with pytest.raises(ValueError, match="DP == EP"):
             validate_native_parallel_layout(_ep_cfg(), world_size=world)
+
+
+@pytest.mark.parametrize("pp", [2, 4])
+def test_ep8_layout_guard_accepts_dp8_with_pp2_or_pp4(pp):
+    from rl_engine.integrations.engines.train.megatron.native_pipeline import (
+        validate_native_parallel_layout,
+    )
+
+    cfg = _ep_cfg(expert_model_parallel_size=8, pipeline_model_parallel_size=pp)
+    assert validate_native_parallel_layout(cfg, world_size=8 * pp) == 8
+    with pytest.raises(ValueError, match="DP == EP"):
+        validate_native_parallel_layout(cfg, world_size=4 * pp)
+    with pytest.raises(ValueError, match="PP>=2"):
+        validate_native_parallel_layout(
+            _ep_cfg(expert_model_parallel_size=8, pipeline_model_parallel_size=1), world_size=8
+        )
 
 
 @pytest.mark.parametrize("rank", range(4))

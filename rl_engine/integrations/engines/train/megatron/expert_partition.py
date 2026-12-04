@@ -15,8 +15,8 @@ class OriginalExpertPartition:
     ep_rank: int
 
     def __post_init__(self):
-        if self.total != 256 or self.ep_size not in (1, 4) or not 0 <= self.ep_rank < self.ep_size:
-            raise ValueError("original DSV4 requires 256 experts and explicit EP1/EP4 ownership")
+        if self.total != 256 or self.ep_size not in (1, 4, 8) or not 0 <= self.ep_rank < self.ep_size:
+            raise ValueError("original DSV4 requires 256 experts and explicit EP1/EP4/EP8 ownership")
 
     @property
     def expert_ids(self):
@@ -29,7 +29,7 @@ class OriginalExpertPartition:
                 "native local expert indices differ from original contiguous ownership"
             )
         if (etp, dense_dp, expert_dp) != (1, self.ep_size, 1):
-            raise ValueError("expected ETP1, dense DP=EP and expert DP1 for this PP2 layout")
+            raise ValueError("expected ETP1, dense DP=EP and expert DP1 for this pipeline layout")
 
 
 def load_original_experts(source, prefix, partition, device):
