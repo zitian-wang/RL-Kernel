@@ -6,6 +6,7 @@ parameters (head, norms, mHC, router, compressors) retain their source dtype.
 This initial eager importer is intentionally separate from Bridge's BF16 import.
 """
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -43,6 +44,10 @@ class _GateUp(torch.nn.Module):
 
 
 class NativePackedExperts(torch.nn.Module):
+    # Original packed FP4 codes and E8M0 scales, never trained
+    # (see checkpoint_state.frozen_original_state_names).
+    frozen_original_buffers = ("w1_codes", "w1_scales", "w2_codes", "w2_scales")
+
     def __init__(self, w1, w2, config, num_experts=None):
         super().__init__()
         self.register_buffer("w1_codes", w1.codes)
@@ -135,7 +140,18 @@ def open_original_checkpoint(directory):
     return safe_open(str(files[0]), framework="pt")
 
 
-def load_native_checkpoint(model, directory):
+def original_tensor_sha256(tensor):
+    """sha256 of a tensor's raw bytes; for a safetensors tensor, the bytes of its file span."""
+    raw = tensor.detach().cpu().contiguous().reshape(-1).view(torch.uint8)
+    return hashlib.sha256(raw.numpy()).hexdigest()
+
+
+def load_native_checkpoint(model, directory, *, source_sha256=None):
+    """Load this stage's original tensors into ``model``.
+
+    ``source_sha256``: a dict that receives {original tensor name: sha256 of the bytes read}
+    for every tensor this stage reads, so a caller can check them against the checkpoint lock.
+    """
     cfg = model.config
     from .native_pipeline import local_checkpoint_keys
 
@@ -192,7 +208,10 @@ def load_native_checkpoint(model, directory):
 
     def get(key):
         loaded.add(key)
-        return source.get_tensor(key).to(device)
+        value = source.get_tensor(key)
+        if source_sha256 is not None:
+            source_sha256[key] = original_tensor_sha256(value)
+        return value.to(device)
 
     def copy(dest, key):
         value = get(key)
@@ -339,6 +358,8 @@ def load_native_checkpoint(model, directory):
             f"pipeline checkpoint ownership mismatch: missing={sorted(expected_keys - loaded)}, "
             f"unexpected={sorted(loaded - expected_keys)}"
         )
+    if source_sha256 is not None and set(source_sha256) != loaded:
+        raise RuntimeError("source sha256 record differs from the tensors read")
     print("RLK_ORIGINAL_PACKED_CHECKPOINT_LOADED", len(loaded), flush=True)
     model._rlk_expert_placement = dict(
         ep_size=ep_size,

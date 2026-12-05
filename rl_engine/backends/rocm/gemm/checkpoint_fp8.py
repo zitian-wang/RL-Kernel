@@ -132,6 +132,8 @@ class _Projection(torch.autograd.Function):
 
 class CheckpointFP8Linear(torch.nn.Module):
     profile = "dsv4-block128-checkpoint-aiter-ck-nosplit-gfx942-v1"
+    # Original E4M3 weight and E8M0 scale bytes, never trained.
+    frozen_original_buffers = ("codes", "scales")
 
     def __init__(self, weight, scales):
         super().__init__()

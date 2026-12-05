@@ -41,6 +41,9 @@ class RLKNativeMcoreEngineConfig(McoreEngineConfig):
     # "microbatch": a canonical reduction per microbatch, accumulated by native DDP in the
     # fixed microbatch order (deterministic; bounded memory for long-context batches).
     rlk_canonical_scope: str = "batch"
+    # Record the sha256 of every original tensor read into model._rlk_source_sha256, so a
+    # phase checkpoint can leave the frozen quantized bases out and prove the reload.
+    rlk_record_source_sha256: bool = False
 
     def __post_init__(self):
         if self.rlk_canonical_scope not in ("batch", "microbatch"):
@@ -89,7 +92,15 @@ class RLKNativeMegatronEngine(MegatronEngineWithLMHead):
             for model in models:
                 model._rlk_fused_qnorm = True
                 model._rlk_original_qkv_codec = True
-                load_native_checkpoint(model, self.model_config.local_path)
+                if cfg.rlk_record_source_sha256:
+                    model._rlk_source_sha256 = {}
+                    load_native_checkpoint(
+                        model,
+                        self.model_config.local_path,
+                        source_sha256=model._rlk_source_sha256,
+                    )
+                else:
+                    load_native_checkpoint(model, self.model_config.local_path)
                 if cfg.rlk_mhc_backend == "rocm_triton":
                     from rl_engine.integrations.engines.train.megatron.native_mhc import (
                         original_mhc_parameters,

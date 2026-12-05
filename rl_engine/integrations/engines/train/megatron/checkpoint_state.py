@@ -4,6 +4,27 @@
 import torch
 
 
+def frozen_original_state_names(model):
+    """Sorted state-dict names of the buffers that hold original quantized bases unchanged.
+
+    A module class lists them in ``frozen_original_buffers`` (CheckpointFP8Linear,
+    NativePackedExperts, the native W4A16 expert projections). Their bytes come only from
+    the original checkpoint and no optimizer owns them, so a fresh load reproduces them.
+    """
+    state = model.state_dict(keep_vars=True)
+    names = []
+    for prefix, module in model.named_modules():
+        for buffer in getattr(module, "frozen_original_buffers", ()):
+            name = f"{prefix}.{buffer}" if prefix else buffer
+            value = module._buffers.get(buffer)
+            if value is None or state.get(name) is not value:
+                raise ValueError(f"frozen original buffer is not a persistent state entry: {name}")
+            if isinstance(value, torch.nn.Parameter) or value.requires_grad:
+                raise ValueError(f"frozen original buffer is trainable: {name}")
+            names.append(name)
+    return sorted(names)
+
+
 def checkpoint_export_value(model, tensor):
     if isinstance(tensor, torch.nn.Parameter):
         return tensor

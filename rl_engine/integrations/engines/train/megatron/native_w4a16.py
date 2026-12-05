@@ -7,6 +7,9 @@ from rl_engine.backends.rocm.moe.packed_w4a16 import packed_w4a16
 
 
 class _Projection(torch.nn.Module):
+    # The original packed expert codes/scales of NativePackedExperts, never trained.
+    frozen_original_buffers = ("codes", "scales")
+
     def __init__(self, codes, scales):
         super().__init__()
         self.register_buffer("codes", codes)
