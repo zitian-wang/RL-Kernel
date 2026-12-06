@@ -260,10 +260,21 @@ def test_ep4_layout_guard_accepts_only_pp2_dp4_tp_etp_cp1():
     ):
         with pytest.raises(ValueError):
             validate_native_parallel_layout(_ep_cfg(**bad), world_size=8)
-    # DP != EP (expert DP > 1, or non-divisible world) is rejected.
-    for world in (16, 4, 6):
-        with pytest.raises(ValueError, match="DP == EP"):
+    # Dense DP below EP, not a multiple of EP, or a non-divisible world is rejected.
+    for world in (4, 6, 12, 7):
+        with pytest.raises(ValueError, match="multiple of EP"):
             validate_native_parallel_layout(_ep_cfg(), world_size=world)
+
+
+def test_ep4_layout_guard_accepts_dp8_expert_dp2():
+    """recipes M4-3: PP2 x DP8 with EP4, i.e. expert DP2 (two expert replicas per stage)."""
+    from rl_engine.integrations.engines.train.megatron.native_pipeline import (
+        validate_native_parallel_layout,
+    )
+
+    assert validate_native_parallel_layout(_ep_cfg(), world_size=16) == 4
+    pp4 = _ep_cfg(pipeline_model_parallel_size=4)
+    assert validate_native_parallel_layout(pp4, world_size=32) == 4
 
 
 @pytest.mark.parametrize("pp", [2, 4])
@@ -274,7 +285,7 @@ def test_ep8_layout_guard_accepts_dp8_with_pp2_or_pp4(pp):
 
     cfg = _ep_cfg(expert_model_parallel_size=8, pipeline_model_parallel_size=pp)
     assert validate_native_parallel_layout(cfg, world_size=8 * pp) == 8
-    with pytest.raises(ValueError, match="DP == EP"):
+    with pytest.raises(ValueError, match="multiple of EP"):
         validate_native_parallel_layout(cfg, world_size=4 * pp)
     with pytest.raises(ValueError, match="PP>=2"):
         validate_native_parallel_layout(
